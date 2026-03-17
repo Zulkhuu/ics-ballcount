@@ -1,6 +1,7 @@
 import sys
 import cv2
 import numpy as np
+import time # --- NEW: Needed to calculate our framerate
 from PySide6.QtWidgets import (QApplication, QMainWindow, QLabel, QVBoxLayout, 
                                QWidget, QPushButton, QFileDialog, QSlider, QHBoxLayout)
 from PySide6.QtCore import QThread, Signal, Qt
@@ -13,8 +14,9 @@ from ultralytics import YOLO
 class YoloVideoThread(QThread):
     frame_update_signal = Signal(QImage)
     count_update_signal = Signal(int)
-    # --- NEW: Create a signal to announce the model is ready
     model_loaded_signal = Signal() 
+    # --- NEW: A signal to send the FPS integer to the GUI
+    fps_update_signal = Signal(int) 
 
     def __init__(self):
         super().__init__()
@@ -42,7 +44,6 @@ class YoloVideoThread(QThread):
         sharpen_kernel = np.array([[-1, -1, -1], [-1,  9, -1], [-1, -1, -1]])
         print("Model loaded. Waiting for video...")
         
-        # --- NEW: Tell the GUI that the heavy lifting is done!
         self.model_loaded_signal.emit() 
 
         while self.running:
@@ -56,6 +57,10 @@ class YoloVideoThread(QThread):
             RESIZE_FACTOR = 0.5
             width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) * RESIZE_FACTOR)
             height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) * RESIZE_FACTOR)
+
+            # --- NEW: Variables for smoothing out the FPS display
+            prev_time = time.time()
+            smoothed_fps = 0.0
 
             while self.running and not self.new_video_pending and cap.isOpened():
                 success, frame = cap.read()
@@ -97,6 +102,20 @@ class YoloVideoThread(QThread):
                 qt_image = QImage(rgb_image.data, w, h, bytes_per_line, QImage.Format_RGB888)
                 self.frame_update_signal.emit(qt_image)
 
+                # --- NEW: FPS Calculation & Smoothing Logic ---
+                curr_time = time.time()
+                loop_time = curr_time - prev_time
+                prev_time = curr_time
+                
+                # Avoid division by zero on insanely fast frames
+                current_fps = 1.0 / loop_time if loop_time > 0 else 0 
+                
+                # Blend 90% of the old FPS with 10% of the new FPS for a stable reading
+                smoothed_fps = (smoothed_fps * 0.9) + (current_fps * 0.1) 
+                
+                self.fps_update_signal.emit(int(smoothed_fps))
+                # ----------------------------------------------
+
             cap.release()
 
     def stop(self):
@@ -115,18 +134,26 @@ class TrackingApp(QMainWindow):
         main_widget = QWidget()
         layout = QVBoxLayout(main_widget)
 
+        # --- NEW: We put the Count and FPS labels side-by-side using an HBox
+        stats_layout = QHBoxLayout()
+        
         self.count_label = QLabel("Total Count: 0")
         self.count_label.setStyleSheet("font-size: 24px; font-weight: bold; color: blue;")
         
-        # --- NEW: Clearer initial loading message
+        self.fps_label = QLabel("FPS: 0")
+        self.fps_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.fps_label.setStyleSheet("font-size: 24px; font-weight: bold; color: green;")
+        
+        stats_layout.addWidget(self.count_label)
+        stats_layout.addWidget(self.fps_label)
+        # --------------------------------------------------------------------
+
         self.video_label = QLabel("Loading AI Model into GPU... Please wait.")
         self.video_label.setAlignment(Qt.AlignCenter)
         self.video_label.setStyleSheet("background-color: black; color: yellow; font-size: 18px;")
 
         self.select_btn = QPushButton("Select Video File")
         self.select_btn.setStyleSheet("font-size: 16px; padding: 10px;")
-        
-        # --- NEW: Disable the button until the model is ready!
         self.select_btn.setEnabled(False) 
         self.select_btn.clicked.connect(self.open_file_dialog)
 
@@ -147,7 +174,7 @@ class TrackingApp(QMainWindow):
         self.stop_btn.clicked.connect(self.close_app)
 
         layout.addWidget(self.select_btn)
-        layout.addWidget(self.count_label)
+        layout.addLayout(stats_layout) # --- NEW: Added the stats row layout here
         layout.addWidget(self.video_label, stretch=1) 
         layout.addLayout(slider_layout) 
         layout.addWidget(self.stop_btn)
@@ -157,16 +184,17 @@ class TrackingApp(QMainWindow):
         self.thread = YoloVideoThread()
         self.thread.frame_update_signal.connect(self.update_image)
         self.thread.count_update_signal.connect(self.update_count)
-        
-        # --- NEW: Connect the new signal to our GUI update function
         self.thread.model_loaded_signal.connect(self.on_model_loaded) 
+        
+        # --- NEW: Connect the FPS signal from the thread to the GUI
+        self.thread.fps_update_signal.connect(self.update_fps) 
+        
         self.thread.start()
 
-    # --- NEW: The function that updates the UI when the model finishes loading
     def on_model_loaded(self):
         self.video_label.setStyleSheet("background-color: black; color: white; font-size: 18px;")
         self.video_label.setText("Model Ready! Please select a video to start tracking.")
-        self.select_btn.setEnabled(True) # Re-enable the button
+        self.select_btn.setEnabled(True) 
 
     def open_file_dialog(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -188,6 +216,10 @@ class TrackingApp(QMainWindow):
 
     def update_count(self, count):
         self.count_label.setText(f"Total Count: {count}")
+
+    # --- NEW: Update the FPS label on the screen
+    def update_fps(self, fps):
+        self.fps_label.setText(f"FPS: {fps}")
 
     def close_app(self):
         self.thread.stop()
