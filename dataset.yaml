@@ -1,0 +1,9 @@
+# dataset.yaml
+path: ./synthetic_dataset_final  # The root folder of your generated data
+train: images                    # Folder containing training images
+val: images                      # Folder for validation (we use the same for a quick test)
+
+# Classes
+names:
+  0: orange_ball
+  1: blue_ball

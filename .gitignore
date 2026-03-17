@@ -9,5 +9,14 @@ wheels/
 # Virtual environments
 .venv
 
+# Data
+synthetic_dataset/
 videos/
+
+# Editor files
 .vscode/
+
+# ML Train artifacts
+# runs/
+logs/
+*.pt
