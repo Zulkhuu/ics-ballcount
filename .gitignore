@@ -19,4 +19,4 @@ videos/
 # ML Train artifacts
 # runs/
 logs/
-*.pt
+yolo*.pt
